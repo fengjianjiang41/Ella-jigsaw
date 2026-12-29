@@ -2,6 +2,7 @@
 <html lang="zh">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>收集小窝 / Collection Portal</title>
     <style>
         @font-face {
@@ -103,6 +104,30 @@
             width: 100%;
             height: 100%;
             object-fit: cover;
+        }
+
+        .painting-card {
+            width: 150px;
+            text-align: center;
+        }
+
+        .painting-name {
+            margin-top: 8px;
+            font-size: 14px;
+        }
+
+        .lightbox-caption {
+            margin-top: 16px;
+            text-align: center;
+            color: #ffffff;
+            font-size: 18px;
+            line-height: 1.6;
+        }
+
+        .lightbox-caption strong {
+            display: block;
+            color: #ffb3c2;
+            font-size: 26px;
         }
 
         /* Overlay text for speed/combo mode */
@@ -394,6 +419,7 @@
             height: 100%;
             background: rgba(0, 0, 0, 0.8);
             z-index: 1000;
+            flex-direction: column;
             justify-content: center;
             align-items: center;
             animation: fadeIn 0.3s ease;
@@ -410,7 +436,7 @@
 
         .lightbox-content {
             max-width: 90vw;
-            max-height: 90vh;
+            max-height: 78vh;
             object-fit: contain;
             border-radius: 12px;
             box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
@@ -490,8 +516,10 @@
     <div class="lightbox-overlay" id="lightboxOverlay">
         <button class="lightbox-close-btn" id="lightboxCloseBtn">×</button>
         <img class="lightbox-content" id="lightboxImage" src="" alt="Full Size Painting">
+        <div class="lightbox-caption"><strong id="lightboxName"></strong><span id="lightboxQuip"></span></div>
     </div>
 
+    <script src="paintings-info.js"></script>
     <script>
         let currentLang = localStorage.getItem("preferredLang") === "en" ? "en" : "zh";
         let currentSortMode = "default"; // default, speed, combo
@@ -614,10 +642,15 @@
 
             grid.innerHTML = solvedArray.map(item => {
                 const overlayText = getOverlayText(item);
+                const src = `images/paintings/${item.num}.jpg`;
+                const name = getPaintingInfo(src, currentLang).name;
                 return `
-                    <div class="painting-item difficulty-${item.difficulty}" onclick="openLightbox('images/paintings/${item.num}.jpg')">
-                        <img src="images/paintings/${item.num}.jpg" alt="Painting ${item.num}">
-                        ${overlayText ? `<div class="overlay-text">${overlayText}</div>` : ''}
+                    <div class="painting-card">
+                        <div class="painting-item difficulty-${item.difficulty}" onclick="openLightbox('${src}')">
+                            <img src="${src}" alt="${name}">
+                            ${overlayText ? `<div class="overlay-text">${overlayText}</div>` : ''}
+                        </div>
+                        <div class="painting-name">${name}</div>
                     </div>
                 `;
             }).join('');
@@ -699,6 +732,9 @@
             const overlay = document.getElementById('lightboxOverlay');
             const img = document.getElementById('lightboxImage');
             img.src = imageSrc;
+            const info = getPaintingInfo(imageSrc, currentLang);
+            document.getElementById('lightboxName').textContent = info.name;
+            document.getElementById('lightboxQuip').textContent = info.quip;
             overlay.classList.add('active');
             document.body.style.overflow = 'hidden';
         }

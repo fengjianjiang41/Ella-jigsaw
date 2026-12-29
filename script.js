@@ -213,6 +213,9 @@ let pianoAudioLoadingComplete = false;
 
 let loadingComplete = false;
 
+// 手机和平板。iOS 在点击屏幕前不会加载音频，流量也有限，所以不预加载，用到时再取
+const isTouchDevice = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+
 // Paintings image paths (source2) - will be populated dynamically
 const paintingImages = [];
 
@@ -229,19 +232,17 @@ function getSolvedPaintings() {
   return stored ? JSON.parse(stored) : {};
 }
 
-function addSolvedPainting(imagePath, difficulty) {
+function addSolvedPainting(imagePath, difficulty, puzzleIdx) {
   const solved = getSolvedPaintings();
   // Extract the number from the path (e.g., "images/paintings/1.jpg" -> "1")
   const match = imagePath.match(/images\/paintings\/(\d+)\.jpg/);
   if (match) {
     const num = match[1];
-    // Get the puzzle index from imagePaths
-    const puzzleIdx = imagePaths.indexOf(imagePath);
     // Calculate solve time if available
-    const solveTime = puzzleIdx >= 0 && puzzleSolveTimes[puzzleIdx] ?
-      Date.now() - puzzleSolveTimes[puzzleIdx] : 0;
+    const solveTime = puzzleSolveTimes[puzzleIdx] ?
+      Math.round(gameNow() - puzzleSolveTimes[puzzleIdx]) : 0;
     // Get max combo (0 if round not confirmed yet)
-    const combo = puzzleIdx >= 0 && maxComboPerPuzzle[puzzleIdx] ? maxComboPerPuzzle[puzzleIdx] : 0;
+    const combo = maxComboPerPuzzle[puzzleIdx] ? maxComboPerPuzzle[puzzleIdx] : 0;
 
     // Only update if this is a higher difficulty than previously recorded, or same difficulty but higher solve time
     // OR same difficulty but higher combo
@@ -306,7 +307,7 @@ function addSolvedPainting(imagePath, difficulty) {
 // Record first drag time for a puzzle
 function recordFirstDrag(puzzleIdx) {
   if (!puzzleFirstDragDone[puzzleIdx]) {
-    puzzleSolveTimes[puzzleIdx] = Date.now();
+    puzzleSolveTimes[puzzleIdx] = gameNow();
     puzzleFirstDragDone[puzzleIdx] = true;
   }
 }
@@ -355,6 +356,14 @@ function getSource2SolvedCount() {
 
 // 初始化绘画图片（后台加载，不阻塞主加载流程）
 function initPaintingImages() {
+  if (isTouchDevice) {
+    for (let i = 1; i <= paintingImagesTotalCount; i++) {
+      paintingImages.push(`images/paintings/${i}.jpg`);
+    }
+    paintingImagesLoadedCount = paintingImagesTotalCount;
+    updatePaintingLoadingProgress();
+    return;
+  }
   for (let i = 1; i <= paintingImagesTotalCount; i++) {
     const img = new Image();
     const src = `images/paintings/${i}.jpg`;
@@ -396,7 +405,8 @@ function updatePaintingLoadingProgress() {
     paintingImagesLoadingComplete = true;
     // 只有在source2已解锁的情况下才启用按钮
     if (source2Btn && source2Unlocked) {
-      source2Btn.disabled = false;
+      // 对局进行中（昵称框被锁）不启用，重新开始时再启用
+      source2Btn.disabled = document.getElementById("nicknameInput").disabled;
       if (progressText) {
         progressText.textContent = currentLang === "zh" ? "名画就绪" : "Masterpieces ready";
       }
@@ -426,6 +436,11 @@ function updateSource2ButtonStyle() {
 
 // 加载水箱音频（后台加载）
 function loadTankAudioFiles() {
+  if (isTouchDevice) {
+    tankAudioLoadedCount = tankAudioTotalCount;
+    updateTankAudioProgress();
+    return;
+  }
   tankAudioFiles.forEach((src) => {
     const audio = new Audio();
     audio.preload = "auto";
@@ -480,6 +495,11 @@ function updateTankAudioProgress() {
 
 // 加载钢琴音乐（后台加载）
 function loadPianoAudioFiles() {
+  if (isTouchDevice) {
+    pianoAudioLoadedCount = pianoAudioTotalCount;
+    updatePianoAudioProgress();
+    return;
+  }
   pianoAudioFiles.forEach((src) => {
     const audio = new Audio();
     audio.preload = "auto";
@@ -571,12 +591,14 @@ function completeLoading() {
   if (startText) {
     startText.style.display = "flex";
   }
-
-  // 移除滚动阻止
-  removeScrollBlock();
 }
 
 function loadCoreAudioFiles() {
+  if (isTouchDevice) {
+    coreAudioLoadedCount = coreAudioTotalCount;
+    updateLoadingProgress();
+    return;
+  }
   coreAudioFiles.forEach((src) => {
     const audio = new Audio();
     audio.preload = "auto";
@@ -626,7 +648,7 @@ let imagePaths = [...defaultImagePaths];
 const audioFiles = ["audio/emo.mp3", "audio/ua.mp3", "audio/ui.mp3"];
 let bunClickCount = 0;
 
-let confirmBtnClicked = false;
+let hasFinishedRound = false;
 
 let currentLang = "zh"; // Default language: Chinese
 
@@ -868,7 +890,7 @@ function handleCombo(puzzleIdx, piece) {
   // If so, don't increase combo
   if (piece.hasMerged) return;
 
-  const now = Date.now();
+  const now = gameNow();
 
   // Mark this piece as having been merged
   piece.hasMerged = true;
@@ -996,14 +1018,14 @@ function showComboText(currentCombo, puzzleIdx, piece) {
   comboAnimations.push({ id: animationId, element: comboElement });
 
   // Animate opacity from 1 to 0 over comboLimit duration
-  const startTime = Date.now();
+  const startTime = gameNow();
 
   // Easing functions for smooth transitions
   const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
   const easeInOutCubic = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
   const animate = () => {
-    const elapsed = Date.now() - startTime;
+    const elapsed = gameNow() - startTime;
     const progress = Math.min(elapsed / comboLimit, 1);
     comboElement.style.opacity = (1 - progress).toString();
 
@@ -1035,7 +1057,7 @@ function showComboText(currentCombo, puzzleIdx, piece) {
       requestAnimationFrame(animate);
     } else {
       // Remove element and clean up
-      document.body.removeChild(comboElement);
+      comboElement.remove();
       comboAnimations = comboAnimations.filter(a => a.id !== animationId);
     }
   };
@@ -1050,32 +1072,14 @@ let flashingButtons = []; // Track all flashing buttons
 
 // Update combo display on the currently active page button
 function updateComboDisplay() {
-  const confirmBtn = document.getElementById('confirmBtn');
   const activeBtn = document.querySelector('.page-btn.active');
-  const allPageBtns = document.querySelectorAll('.page-btn');
+  if (!activeBtn || currentCombo === 0) return;
 
-  if (!confirmBtn || !activeBtn) return;
+  // Show combo count on active page button
+  showComboOnButton(activeBtn);
 
-  // Check if active button is for page 1 or page 6 when confirmBtn is not disabled
-  const activeBtnIndex = activeBtn.dataset.page;
-  if (!confirmBtn.disabled && (activeBtnIndex === 'page1' || activeBtnIndex === 'page6')) {
-    return;
-  }
-
-  if (confirmBtn.disabled && currentCombo > 0) {
-    // Show combo count on active page button
-    showComboOnButton(activeBtn);
-
-    // Start combo animation loop
-    startComboAnimation();
-  } else {
-    // Restore page button image
-    // stopFlashingForButton(activeBtn);
-    // restoreButtonImage(activeBtn);
-
-    // Stop combo animation
-    // stopComboAnimation();
-  }
+  // Start combo animation loop
+  startComboAnimation();
 }
 
 // Show combo text on a button
@@ -1124,6 +1128,8 @@ function clearCombo() {
   }
   currentCombo = 0;
   lastMergeTime = 0;
+  cancelAnimationFrame(comboAnimationFrame);
+  comboAnimationFrame = null;
 
   // Stop all flashing buttons
   const allPageBtns = document.querySelectorAll('.page-btn');
@@ -1168,7 +1174,7 @@ function startComboAnimation() {
       activeBtn = currentActiveBtn;
     }
 
-    const elapsed = Date.now() - lastMergeTime;
+    const elapsed = gameNow() - lastMergeTime;
     const halfLimit = comboLimit / 2; // 5000ms
 
     if (elapsed >= comboLimit) {
@@ -1217,7 +1223,7 @@ function startComboAnimation() {
       }
 
       // Play beep sound in sync with each flash
-      const currentTime = Date.now();
+      const currentTime = gameNow();
       if (currentTime - lastBeepTime >= period / 2 && enableBeepSounds) {
         beepSoundVolume = 0.2;
         playSFX("audio/beep.mp3", beepSoundVolume);
@@ -1807,7 +1813,7 @@ function selectRandomSong() {
 }
 
 // Image source settings
-let currentSource = 1; // 1: 经典三连, 2: 世界名画, 3: 敬请期待
+let currentSource = 1; // 1: 经典三连, 2: 世界名画, 3: 每日一图
 let sourceSelected = true; // 默认已选择source1
 let source2Unlocked = false; // 标记source2是否已解锁
 const difficultySettings = {
@@ -1844,36 +1850,61 @@ function formatTime(ms) {
     .padStart(2, "0")}.${ms2.toString().padStart(2, "0")}`;
 }
 
+// ========== 游戏时钟 ==========
+// 计时、连击、碎片移动都用 gameNow()。暂停时它整体冻结，恢复后从原处继续。
+// 每个暂停来源各有一个名字，全部解除后才恢复。
+const gamePauseReasons = new Set();
+let gameClockFrozenAt = 0;
+let gameClockPausedTotal = 0;
+
+function isGamePaused() {
+  return gamePauseReasons.size > 0;
+}
+
+function gameNow() {
+  const real = isGamePaused() ? gameClockFrozenAt : performance.now();
+  return real - gameClockPausedTotal;
+}
+
+function pauseGame(reason) {
+  if (!isGamePaused()) gameClockFrozenAt = performance.now();
+  gamePauseReasons.add(reason);
+}
+
+function resumeGame(reason) {
+  if (!gamePauseReasons.delete(reason) || isGamePaused()) return;
+  gameClockPausedTotal += performance.now() - gameClockFrozenAt;
+}
+
+// 切到其他标签页时浏览器会停掉碎片动画，时钟也一起停
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) pauseGame("hidden");
+  else resumeGame("hidden");
+});
+
+let timerStartedAt = 0;
+
+// 用真实经过的时间更新 timer（精确到 10ms，与显示一致）
+function syncTimer() {
+  if (timerInterval === null) return;
+  timer = Math.floor((gameNow() - timerStartedAt) / 10) * 10;
+  const floatingTimer = document.getElementById("floatingTimer");
+  const page6Timer = document.getElementById("page6Timer");
+  if (floatingTimer) floatingTimer.textContent = formatTime(timer);
+  if (page6Timer) page6Timer.textContent = formatTime(timer);
+}
+
 function startTimer() {
-  timer = 0;
-  const floatingTimer = document.getElementById("floatingTimer");
-  const page6Timer = document.getElementById("page6Timer");
-  if (floatingTimer) floatingTimer.textContent = formatTime(timer);
-  if (page6Timer) page6Timer.textContent = formatTime(timer);
-  timerInterval = setInterval(() => {
-    timer += 10;
-    if (floatingTimer) floatingTimer.textContent = formatTime(timer);
-    if (page6Timer) page6Timer.textContent = formatTime(timer);
-  }, 10);
+  clearInterval(timerInterval);
+  timerStartedAt = gameNow();
+  timerInterval = setInterval(syncTimer, 10);
+  syncTimer();
 }
+
 function stopTimer() {
+  syncTimer();
   clearInterval(timerInterval);
-}
-
-function pauseTimer() {
-  clearInterval(timerInterval);
-}
-
-function resumeTimer() {
-  const floatingTimer = document.getElementById("floatingTimer");
-  const page6Timer = document.getElementById("page6Timer");
-  if (floatingTimer) floatingTimer.textContent = formatTime(timer);
-  if (page6Timer) page6Timer.textContent = formatTime(timer);
-  timerInterval = setInterval(() => {
-    timer += 10;
-    if (floatingTimer) floatingTimer.textContent = formatTime(timer);
-    if (page6Timer) page6Timer.textContent = formatTime(timer);
-  }, 10);
+  timerInterval = null;
 }
 
 // Page5 active timer functions
@@ -1882,6 +1913,7 @@ function startPage5Timer() {
     clearInterval(page5TimerInterval);
   }
   page5TimerInterval = setInterval(() => {
+    if (isGamePaused()) return;
     page5ActiveTimer += 100;
     if (page5ActiveTimer > 30000) {
       // 30 seconds
@@ -1898,9 +1930,10 @@ function stopPage5Timer() {
 }
 
 function loadImage(src) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`Failed to load image: ${src}`));
     img.src = src;
   });
 }
@@ -1951,7 +1984,7 @@ class Piece {
     let oscDx = 0, oscDy = 0;
     const inKidMode = window.isKidMode && window.isKidMode();
     if (!inKidMode && this.oscStart > 0) {
-      const t = performance.now() - this.oscStart;
+      const t = gameNow() - this.oscStart;
       const envelope = Math.exp(-t * this.oscDecay);
       if (envelope > 0.01) {
         oscDx = this.oscAmp * envelope * Math.sin(t * this.oscFreq + this.oscPhaseX);
@@ -1982,8 +2015,20 @@ class Piece {
   }
 }
 
-async function setupPuzzle(canvas, ctx, imgPath, puzzleIdx) {
+// 每幅拼图最近一次准备的 Promise，开局前要等它们完成
+const puzzleSetupPromises = [];
+
+function setupPuzzle(canvas, ctx, imgPath, puzzleIdx) {
+  const promise = buildPuzzle(imgPath, puzzleIdx, () => puzzleSetupPromises[puzzleIdx] === promise);
+  puzzleSetupPromises[puzzleIdx] = promise;
+  promise.catch((e) => console.error(e));
+  return promise;
+}
+
+async function buildPuzzle(imgPath, puzzleIdx, isLatest) {
   const img = await loadImage(imgPath);
+  // 等图期间又换了难度或图包：丢弃这次过期的结果
+  if (!isLatest()) return;
   let pieces = [];
   for (let row = 0; row < gridSize; row++) {
     for (let col = 0; col < gridSize; col++) {
@@ -2005,12 +2050,14 @@ async function setupPuzzle(canvas, ctx, imgPath, puzzleIdx) {
     img,
     started: false,
     solved: false,
+    lastFrameTime: 0,
     draggingPiece: null,
     offsetX: 0,
     offsetY: 0,
     mouseX: 0,
     mouseY: 0,
     mouseOver: false,
+    touch: false,
     boundaryHighlight: false,
     mergeHighlight: false,
     animationInProgress: false,
@@ -2045,7 +2092,11 @@ function drawPuzzle(idx) {
 
   // Lens parameters (only for hongbao puzzle)
   const isHongbao = idx === 2;
-  const lensDiameter = difficultySettings[currentDifficulty].lensSize;
+  // 手指会挡住小透镜，触屏时至少占画面宽度的 28%
+  const lensDiameter = Math.max(
+    difficultySettings[currentDifficulty].lensSize,
+    puzzles[idx].touch ? canvasXSize * 2 * 0.28 : 0,
+  );
   const lensRadius = lensDiameter / 2;
 
   // Check if in kid mode (disable covering layer for hongbao puzzle)
@@ -2112,8 +2163,16 @@ function scatterPieces(idx) {
 
 function animatePuzzle(idx) {
   if (!puzzles[idx].started) return;
+  if (isGamePaused()) {
+    requestAnimationFrame(() => animatePuzzle(idx));
+    return;
+  }
   const { pieces } = puzzles[idx];
-  const currentTime = Date.now();
+  const currentTime = gameNow();
+  // 速度以 60Hz 的一帧为单位，按真实时间换算；上限 100ms，避免卡顿后瞬移
+  const frames =
+    Math.min(currentTime - puzzles[idx].lastFrameTime, 100) / (1000 / 60);
+  puzzles[idx].lastFrameTime = currentTime;
   let boundaryHit = false;
 
   for (const piece of pieces) {
@@ -2149,8 +2208,8 @@ function animatePuzzle(idx) {
     }
 
     // Bounce
-    piece.x += piece.vx;
-    piece.y += piece.vy;
+    piece.x += piece.vx * frames;
+    piece.y += piece.vy * frames;
     if (piece.x < 0 || piece.x > 2 * canvasXSize - pieceXSize) {
       piece.vx *= -1;
       piece.x = Math.max(0, Math.min(piece.x, 2 * canvasXSize - pieceXSize));
@@ -2215,7 +2274,7 @@ function animatePuzzle(idx) {
   // Handle boundary highlight and sound
   if (boundaryHit) {
     const inKidMode = window.isKidMode && window.isKidMode();
-    const now = performance.now();
+    const now = gameNow();
     const boundaryMargin = pieceXSize * 0.6; // threshold: ~半块碎片大小
     for (const p of pieces) {
       if (p.dragging) continue;
@@ -2454,7 +2513,7 @@ function tryMerge(idx, piece) {
 
     // Animate all independent unmerged pieces
     const independentPieces = pieces.filter((p) => p.group.length === 1);
-    const currentTime = Date.now();
+    const currentTime = gameNow();
 
     independentPieces.forEach((piece) => {
       // Store original velocity
@@ -2471,7 +2530,7 @@ function tryMerge(idx, piece) {
         if (piece && piece.group.length === 1) {
           // Only shrink if still independent
           piece.targetSize = 1.0;
-          piece.animationStartTime = Date.now();
+          piece.animationStartTime = gameNow();
           piece.animationDuration = 100;
         }
       }, 300);
@@ -2495,30 +2554,24 @@ function showPage5Hint() {
       page5.appendChild(page5Hint);
     }
   }
-  page5Hint.textContent = window.getTranslatedText
-    ? window.getTranslatedText("鼠标挪出来，啥都能看见~！")
-    : "鼠标挪出来，啥都能看见~！";
+  page5Hint.textContent = window.getTranslatedText(
+    isTouchDevice ? "松开手指，啥都能看见~！" : "鼠标挪出来，啥都能看见~！",
+  );
   page5Hint.style.display = "block";
 }
 
 function solvedScroll() {
+  syncTimer();
   if (allSolved.every(Boolean)) {
     // 播放group.mp3
     playSFX("audio/group.mp3");
-    const confirmBtn = document.getElementById("confirmBtn");
-    confirmBtn.disabled = false;
-    // Update combo display when confirmBtn is enabled
-    updateComboDisplay();
-    const topBtn = document.getElementById("topBtn");
-    topBtn.disabled = true;
-    confirmBtn.classList.add("active");
     if (currentDifficulty === 3 && !difficulty3SolvedOnce) {
       difficulty3SolvedOnce = true;
       // 解锁难度4
       difficulty4Unlocked = true;
       const difficulty4Btn = document.getElementById("difficulty4");
       if (difficulty4Btn) {
-        difficulty4Btn.disabled = false;
+        // 重新开始时由 setRoundFormEnabled 启用
         difficulty4Btn.style.opacity = "1";
         difficulty4Btn.style.cursor = "pointer";
       }
@@ -2528,10 +2581,6 @@ function solvedScroll() {
       source2Unlocked = true;
       if (!achievementsUnlocked[4]) {
         window.unlockAchievement(5);
-      }
-      const source2Btn = document.getElementById("source2");
-      if (source2Btn && paintingImagesLoadingComplete) {
-        source2Btn.disabled = false;
       }
     }
     // 解锁成就#12 "小孩毕业" - 使用小孩模式完成一局
@@ -2633,6 +2682,8 @@ function solvedScroll() {
     } catch (e) {
       // ignore if DOM structure is different
     }
+    // 自动保存成绩并进入可再来一局的状态
+    finishRound();
   } else {
     // 播放fast.mp3
     playSFX("audio/fast.mp3");
@@ -2640,6 +2691,158 @@ function solvedScroll() {
     scrollToFirstUnsolved();
   }
 }
+
+function createTextElement(tag, text) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  return el;
+}
+
+// ========== 关前提示 ==========
+// 每种拼图第一次出现时，用一句话加小动画说明玩法；显示期间游戏暂停
+const LEVEL_INTRO_KEY = "jigsaw_level_intro_seen";
+const levelIntros = [
+  {
+    zh: ["会动的拼图", "碎片会到处飘。按住它，拖到相邻的碎片旁边就会自动吸住。10 秒内再拼上一块，就是连击！"],
+    en: ["Moving Puzzle", "Pieces drift around. Hold one and drag it next to its neighbour to snap it in. Snap another within 10 seconds for a combo!"],
+  },
+  {
+    zh: ["隐身拼图", "没拼上的碎片会忽隐忽现。趁它现身时抓住，拼上之后就不再消失。"],
+    en: ["Invisible Puzzle", "Loose pieces fade in and out. Grab them while you can see them. Once joined, they stay visible."],
+  },
+  {
+    zh: ["透镜拼图", isTouchDevice
+      ? "手指按住画面时，只看得见圆圈里的部分。松开手指，就能看到全部。"
+      : "鼠标在画面上时，只看得见圆圈里的部分。把鼠标移出画面，就能看到全部。"],
+    en: ["Lens Puzzle", isTouchDevice
+      ? "While your finger is down you only see inside the circle. Lift it to see everything."
+      : "With the mouse on the board you only see inside the circle. Move it off the board to see everything."],
+  },
+];
+
+function showLevelIntro(idx) {
+  // 小孩模式下没有隐身和透镜，不提示
+  if (idx > 0 && window.isKidMode && window.isKidMode()) return;
+  if (timerInterval === null || allSolved[idx]) return;
+  if (document.getElementById("levelIntro")) return;
+  const seen = JSON.parse(localStorage.getItem(LEVEL_INTRO_KEY) || "[]");
+  if (seen.includes(idx)) return;
+
+  const [title, text] = levelIntros[idx][currentLang];
+  const overlay = document.createElement("div");
+  overlay.id = "levelIntro";
+  overlay.className = "level-intro";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-label", title);
+
+  const demo = document.createElement("div");
+  demo.className = `intro-demo intro-demo-${idx + 1}`;
+  demo.style.setProperty("--intro-img", `url("${defaultImagePaths[idx]}")`);
+  demo.innerHTML = '<div class="intro-view"><i class="intro-tile left"></i><i class="intro-tile right"></i></div><b class="intro-lens"></b>';
+
+  const card = document.createElement("div");
+  card.className = "level-intro-card";
+  const okBtn = createTextElement("button", currentLang === "zh" ? "知道了，开拼！" : "Got it!");
+  card.append(createTextElement("h2", title), demo, createTextElement("p", text), okBtn);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+  pauseGame("intro");
+
+  const close = () => {
+    overlay.remove();
+    document.removeEventListener("keydown", onKey, true);
+    localStorage.setItem(LEVEL_INTRO_KEY, JSON.stringify([...seen, idx]));
+    resumeGame("intro");
+  };
+  const onKey = (e) => {
+    if (!["Enter", "Space", "Escape"].includes(e.code)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) close();
+  };
+  document.addEventListener("keydown", onKey, true);
+  okBtn.addEventListener("click", close);
+  okBtn.focus({ preventScroll: true });
+}
+
+// ========== 每日一图 ==========
+// 所有玩家同一天是同一张图，按本地日期零点更换，100 天内不重复
+const DAILY_KEY = "jigsaw_daily";
+let dailyRoundDate = ""; // 本局开始时的日期，跨零点时成绩仍记在开始那天
+
+function getDailyPainting() {
+  const d = new Date();
+  const dayNumber = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;
+  return `images/paintings/${((dayNumber * 37) % 100) + 1}.jpg`; // 37 与 100 互质
+}
+
+// 当天各难度的最快用时 { "难度-是否小孩模式": 秒 }
+function getDailyBests() {
+  const saved = JSON.parse(localStorage.getItem(DAILY_KEY) || "{}");
+  return saved.date === getTodayDate() ? saved.bests : {};
+}
+
+function saveDailyResult(record) {
+  if (dailyRoundDate !== getTodayDate()) return;
+  const bests = getDailyBests();
+  const key = `${record.difficulty}-${record.kidMode}`;
+  bests[key] = Math.min(record.time, bests[key] ?? Infinity);
+  localStorage.setItem(DAILY_KEY, JSON.stringify({ date: dailyRoundDate, bests }));
+}
+
+function renderDailyInfo() {
+  const el = document.getElementById("dailyInfo");
+  el.innerHTML = "";
+  if (currentSource !== 3) return;
+  const zh = currentLang === "zh";
+  const { name } = getPaintingInfo(imagePaths[0], currentLang);
+  el.append(createTextElement("div", zh
+    ? `今日主题：${name}。同一张图，三种玩法，零点换新`
+    : `Today: ${name}. One picture, three ways to play, new at midnight`));
+
+  const levels = zh ? ["休闲", "普通", "困难", "炼狱"] : ["easy", "medium", "hard", "HELL"];
+  const bests = Object.entries(getDailyBests()).sort().map(([key, time]) => {
+    const [level, kid] = key.split("-");
+    const kidText = kid === "true" ? (zh ? "（小孩）" : " (Kid)") : "";
+    return `${levels[level - 1]}${kidText} ${time.toFixed(2)}${zh ? " 秒" : "s"}`;
+  });
+  if (bests.length > 0) {
+    el.append(createTextElement("div", (zh ? "✓ 今日已完成：" : "✓ Done today: ") + bests.join(" · ")));
+  }
+}
+
+// ========== 本局结果 ==========
+let lastRoundResult = null; // { status, images, record, nickname, daily, date }，重新开始后清空
+
+function renderRoundResult() {
+  const statusEl = document.getElementById("saveStatus");
+  const gallery = document.getElementById("roundGallery");
+  const statusTexts = {
+    best: { zh: "🎉 新纪录！成绩已自动保存", en: "🎉 New record! Score saved" },
+    saved: { zh: "✓ 成绩已自动保存", en: "✓ Score saved" },
+    outside: { zh: "这次没进你的前 5 名，再来！", en: "Not in your top 5 this time, go again!" },
+  };
+  gallery.innerHTML = "";
+  document.getElementById("shareBtn").disabled = !lastRoundResult;
+  statusEl.textContent = lastRoundResult ? statusTexts[lastRoundResult.status][currentLang] : "";
+  if (!lastRoundResult) return;
+
+  // 每日一图三关是同一张，只显示一次
+  new Set(lastRoundResult.images).forEach((src) => {
+    const info = getPaintingInfo(src, currentLang);
+    if (!info) return;
+    const card = document.createElement("div");
+    card.className = "round-card";
+    const img = document.createElement("img");
+    img.src = src;
+    img.alt = info.name;
+    card.append(img, createTextElement("strong", info.name), createTextElement("span", info.quip));
+    gallery.appendChild(card);
+  });
+}
+
+// 完成一局后的收尾，在 DOMContentLoaded 里赋值
+let finishRound = null;
 
 // Function to handle the first puzzle solved effects
 function handleSolvedEffects(idx) {
@@ -2671,17 +2874,7 @@ function handleSolvedEffects(idx) {
 
   // Create eureka image element
   const showImg = document.createElement("img");
-  switch (idx) {
-    case 0:
-      showImg.src = "images/eureka.png";
-      break;
-    case 1:
-      showImg.src = "images/apple.png";
-      break;
-    case 2:
-      showImg.src = "images/hongbao.png";
-      break;
-  }
+  showImg.src = imagePaths[idx];
   showImg.style.position = "fixed";
   showImg.style.bottom = "0px"; // Start from bottom
   showImg.style.left = "50%";
@@ -2692,9 +2885,19 @@ function handleSolvedEffects(idx) {
   showImg.style.opacity = "0";
   document.body.appendChild(showImg);
 
+  // 名画图包：在图下方显示风格名和旦妹点评
+  const info = getPaintingInfo(imagePaths[idx], currentLang);
+  if (info) {
+    const caption = document.createElement("div");
+    caption.className = "solved-caption";
+    caption.append(createTextElement("strong", info.name), createTextElement("span", info.quip));
+    overlay.appendChild(caption);
+  }
+
   playSFX(`audio/solved${idx + 1}.mp3`);
 
-  pauseTimer();
+  // 过场动画期间冻结计时、连击和碎片
+  pauseGame("celebration");
 
   // Animate eureka image from bottom to center
   setTimeout(() => {
@@ -2730,7 +2933,7 @@ function handleSolvedEffects(idx) {
         button.style.pointerEvents = "auto";
       });
 
-      resumeTimer();
+      resumeGame("celebration");
       solvedScroll();
 
       // Play turn.mp3
@@ -2766,17 +2969,17 @@ function checkSolved(idx) {
       selectRandomSong();
     }
 
-    // Record solved painting if using source2 (world paintings)
-    if (currentSource === 2 && imagePaths[idx]) {
-      addSolvedPainting(imagePaths[idx], currentDifficulty);
+    // Record solved painting (world paintings or daily picture)
+    if (currentSource !== 1 && imagePaths[idx]) {
+      addSolvedPainting(imagePaths[idx], currentDifficulty, idx);
     }
 
     // Play bell sound for the solved puzzle
-    if (confirmBtnClicked) {
+    if (hasFinishedRound) {
       playSFX(`audio/bell${idx + 1}.mp3`);
     }
 
-    if (!confirmBtnClicked) handleSolvedEffects(idx);
+    if (!hasFinishedRound) handleSolvedEffects(idx);
     else solvedScroll();
 
     updateDoorButtonState("empty");
@@ -2794,6 +2997,7 @@ function scrollToFirstUnsolved() {
   if (targetPage) {
     targetPage.scrollIntoView({ behavior: "smooth", block: "start" });
   }
+  showLevelIntro(firstUnsolvedIdx);
 
   // update navigation buttons (if present)
   try {
@@ -2815,7 +3019,7 @@ function scrollToFirstUnsolved() {
   if (floatingControls) floatingControls.style.display = "flex";
 }
 
-// 排行相关
+// 排行相关（作者挑战线：作者本人的固定成绩，不是联网排行）
 const globalBests = [{ nickname: "阿见", time: 25.23, difficulty: 1, combo: 7 }];
 
 function updatePersonalList() {
@@ -2892,11 +3096,13 @@ function updateGlobalList() {
 }
 
 document.addEventListener("DOMContentLoaded", function () {
-  // Clear nickname and paintings data when page is opened/refreshed
-  localStorage.removeItem("jigsaw_nickname");
-  localStorage.removeItem("jigsaw_solved_paintings");
-  localStorage.removeItem("jigsaw_records");
-  localStorage.removeItem("jigsaw_source2_visited");
+  // 从已保存的成就恢复解锁状态：#5 = 名画图包，#20 = 通关困难（解锁炼狱）
+  const savedAchievements = JSON.parse(
+    localStorage.getItem("jigsaw_unlocked_achievements") || "[]",
+  );
+  source2Unlocked = savedAchievements.includes(5);
+  difficulty4Unlocked = savedAchievements.includes(20);
+  difficulty3SolvedOnce = difficulty4Unlocked;
 
   // DOM 元素
   canvases = [
@@ -2917,7 +3123,6 @@ document.addEventListener("DOMContentLoaded", function () {
   const stopBtn = document.getElementById("stopBtn");
   const restartBtnFloat = document.getElementById("restartBtnFloat");
   const restartBtn = document.getElementById("restartBtn");
-  const confirmBtn = document.getElementById("confirmBtn");
   const topBtn = document.getElementById("topBtn");
   const bunImg = document.getElementById("bun-img");
 
@@ -2970,15 +3175,19 @@ document.addEventListener("DOMContentLoaded", function () {
   const source2Btn = document.getElementById("source2");
   const source3Btn = document.getElementById("source3");
   source2Btn.disabled = true;
-  source3Btn.disabled = true;
+
+  document.getElementById("shareBtn").addEventListener("click", () => {
+    if (lastRoundResult) openShareCard(lastRoundResult);
+  });
 
   source1Btn.addEventListener("click", () => setSource(1));
   source2Btn.addEventListener("click", () => setSource(2));
+  source3Btn.addEventListener("click", () => setSource(3));
 
   function setSource(source) {
     if (source === 2 && !source2Unlocked) return;
-    if (source === 3) return; // source3 is always locked
 
+    const previousSource = currentSource;
     currentSource = source;
     sourceSelected = true;
 
@@ -2986,15 +3195,28 @@ document.addEventListener("DOMContentLoaded", function () {
     if (source === 1) {
       imagePaths = [...defaultImagePaths];
     } else if (source === 2) {
-      // Only select new paintings if none are set yet
-      // Otherwise keep the current 3 paintings
-      if (!imagePaths[0] || !imagePaths[0].startsWith("images/paintings/")) {
+      // Keep the current 3 paintings if this pack was already selected
+      if (previousSource !== 2) {
         imagePaths = selectRandomPaintings();
       }
-      // Keep current imagePaths if already set to paintings
+    } else {
+      imagePaths = Array(3).fill(getDailyPainting());
     }
+    renderDailyInfo();
 
     // Re-setup puzzles with new images
+    setupAllPuzzles();
+
+    // Update button styles
+    [source1Btn, source2Btn, source3Btn].forEach((btn, idx) => {
+      btn.classList.toggle("selected", idx + 1 === source);
+    });
+
+    // Check if start button should be enabled
+    checkStartButtonEnabled();
+  }
+
+  function setupAllPuzzles() {
     for (let i = 0; i < imagePaths.length; i++) {
       if (puzzles[i]) {
         puzzles[i].started = false;
@@ -3002,20 +3224,18 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       setupPuzzle(canvases[i], ctxs[i], imagePaths[i], i);
     }
+  }
 
-    // Update button styles
-    [source1Btn, source2Btn, source3Btn].forEach((btn, idx) => {
-      if (idx + 1 === source) {
-        btn.style.backgroundColor = "#d5d5d5";
-        btn.style.color = "white";
-      } else {
-        btn.style.backgroundColor = "";
-        btn.style.color = "";
-      }
+  // 启用或锁定注册页的昵称、难度和图包
+  function setRoundFormEnabled(enabled) {
+    nicknameInput.disabled = !enabled;
+    [difficulty1Btn, difficulty2Btn, difficulty3Btn, source1Btn, source3Btn].forEach((btn) => {
+      btn.disabled = !enabled;
     });
-
-    // Check if start button should be enabled
-    checkStartButtonEnabled();
+    difficulty4Btn.disabled = !(enabled && difficulty4Unlocked);
+    source2Btn.disabled = !(
+      enabled && source2Unlocked && paintingImagesLoadingComplete
+    );
   }
 
   function checkStartButtonEnabled() {
@@ -3050,36 +3270,40 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // 初始化拼图（3个）
   for (let i = 0; i < imagePaths.length; i++) {
-    canvases[i].addEventListener("mousedown", (e) => onMouseDown(i, e));
-    canvases[i].addEventListener("mousemove", (e) => onMouseMove(i, e));
-    canvases[i].addEventListener("mouseup", (e) => onMouseUp(i, e));
-    canvases[i].addEventListener("mouseleave", (e) => {
+    // 鼠标和触屏共用指针事件；多指时只认第一根手指
+    const canvas = canvases[i];
+    const onPointer = (type, handler) => {
+      canvas.addEventListener(type, (e) => {
+        if (!e.isPrimary || !puzzles[i]) return;
+        puzzles[i].touch = e.pointerType === "touch";
+        handler(e);
+      });
+    };
+    const onLeave = (e) => {
       puzzles[i].mouseOver = false;
       onMouseUp(i, e);
-    });
-    canvases[i].addEventListener("mouseenter", (e) => {
-      const rect = canvases[i].getBoundingClientRect();
-      const mx = (e.clientX - rect.left) * (canvases[i].width / rect.width);
-      const my = (e.clientY - rect.top) * (canvases[i].height / rect.height);
-      puzzles[i].mouseX = mx;
-      puzzles[i].mouseY = my;
-      puzzles[i].mouseOver = true;
       drawPuzzle(i);
-    });
+    };
+    onPointer("pointerenter", (e) => onMouseMove(i, e));
+    onPointer("pointerdown", (e) => onMouseDown(i, e));
+    onPointer("pointermove", (e) => onMouseMove(i, e));
+    onPointer("pointerup", (e) => onMouseUp(i, e));
+    onPointer("pointerleave", onLeave);
+    onPointer("pointercancel", onLeave);
     setupPuzzle(canvases[i], ctxs[i], imagePaths[i], i);
   }
 
   // 启用鼠标滚轮滚动所有页面
-  // 阻止滚动直到加载完成和confirmBtn首次点击
+  // 阻止滚动直到加载完成和首次完成一局
   function handleScroll(e) {
-    if (!loadingComplete || !confirmBtnClicked) {
+    if (!loadingComplete || !hasFinishedRound) {
       e.preventDefault();
       return false;
     }
   }
   function handleSpaceKey(e) {
     if (e.code === "Space") {
-      if (!loadingComplete || !confirmBtnClicked) {
+      if (!loadingComplete || !hasFinishedRound) {
         e.preventDefault();
         return false;
       }
@@ -3087,6 +3311,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
   // Add scroll blocking event listener initially
   pagesContainer.addEventListener("wheel", handleScroll, { passive: false });
+  pagesContainer.addEventListener("touchmove", handleScroll, { passive: false });
   document.addEventListener("keydown", handleSpaceKey);
 
   function removeScrollBlock() {
@@ -3126,22 +3351,37 @@ document.addEventListener("DOMContentLoaded", function () {
       playSFX("audio/turn.mp3");
 
       document.removeEventListener("keydown", onFirstKey);
+      document.removeEventListener("click", onFirstClick);
     }
   }
   document.addEventListener("keydown", onFirstKey);
+
+  // 点击首页空白处也能开始（首页的旦妹图标有自己的彩蛋，不算）
+  function onFirstClick(e) {
+    if (e.target.closest("#page1") && !e.target.closest(".top-images-container")) onFirstKey(e);
+  }
+  document.addEventListener("click", onFirstClick);
+
+  // 手机转屏后，重新对齐到当前页
+  window.addEventListener("layoutrotated", () => {
+    setTimeout(() => {
+      const activeBtn = document.querySelector(".page-btn.active");
+      document.getElementById(activeBtn.dataset.page).scrollIntoView({ behavior: "instant", block: "start" });
+    }, 300);
+  });
 
   // 分页按钮跳转
   pageBtns.forEach((btn) => {
     // 添加悬停事件播放音频
     btn.addEventListener("mouseenter", function () {
-      if (!confirmBtnClicked) return;
+      if (!hasFinishedRound) return;
       const pageBtnAudio = new Audio("audio/pagebtn.mp3");
       pageBtnAudio.currentTime = 0;
       playSFX("audio/pagebtn.mp3", 0.3);
     });
 
     btn.addEventListener("click", function () {
-      if (!loadingComplete || !confirmBtnClicked) return;
+      if (!loadingComplete || !hasFinishedRound) return;
       const targetPageId = this.dataset.page;
       const targetPage = document.getElementById(targetPageId);
       if (targetPage) {
@@ -3158,6 +3398,8 @@ document.addEventListener("DOMContentLoaded", function () {
         this.classList.add("active");
         this.classList.add("has-been-active"); // 标记为已激活过
         currentActivePage = targetPageId; // Update current active page
+        const puzzleIdx = ["page3", "page4", "page5"].indexOf(targetPageId);
+        if (puzzleIdx !== -1) showLevelIntro(puzzleIdx);
         // Sticker management for page2
         if (targetPageId === 'page2') {
             StickerManager.start();
@@ -3246,10 +3488,12 @@ document.addEventListener("DOMContentLoaded", function () {
     }, 100);
   });
 
+  let congratsAnimating = false; // 结算动画期间不改写文字
+
   // Update congratulations text based on scroll direction
   function updateCongratulationsTextOnScroll(scrollingDown) {
     const congratulationsText = document.getElementById("congratulationsText");
-    if (!congratulationsText || !confirmBtnClicked) return;
+    if (!congratulationsText || !hasFinishedRound || congratsAnimating) return;
 
     const h2 = congratulationsText.querySelector("h2");
     if (!h2) return;
@@ -3590,24 +3834,12 @@ document.addEventListener("DOMContentLoaded", function () {
     difficultySelected = true;
 
     // Re-setup puzzles with new difficulty
-    for (let i = 0; i < imagePaths.length; i++) {
-      if (puzzles[i]) {
-        puzzles[i].started = false;
-        puzzles[i].solved = false;
-      }
-      setupPuzzle(canvases[i], ctxs[i], imagePaths[i], i);
-    }
+    setupAllPuzzles();
 
     // Update button styles
     [difficulty1Btn, difficulty2Btn, difficulty3Btn, difficulty4Btn].forEach(
       (btn, idx) => {
-        if (idx + 1 === level) {
-          btn.style.backgroundColor = "#d5d5d5";
-          btn.style.color = "white";
-        } else {
-          btn.style.backgroundColor = "";
-          btn.style.color = "";
-        }
+        btn.classList.toggle("selected", idx + 1 === level);
       },
     );
 
@@ -3645,53 +3877,51 @@ document.addEventListener("DOMContentLoaded", function () {
 
     if (currentDifficulty > 1) noteIndex = 0;
 
-    // For source2: check if all current paintings are solved
-    // If yes, select new unsolved paintings
-    if (currentSource === 2) {
-      const allCurrentSolved = imagePaths.every((img) => isPaintingSolved(img));
-      if (allCurrentSolved) {
-        imagePaths = selectRandomPaintings(true); // Force new unsolved paintings
-        // Re-setup puzzles with new images
-        const setupPromises = [];
-        for (let i = 0; i < imagePaths.length; i++) {
-          if (puzzles[i]) {
-            puzzles[i].started = false;
-            puzzles[i].solved = false;
-          }
-          setupPromises.push(
-            setupPuzzle(canvases[i], ctxs[i], imagePaths[i], i),
-          );
-        }
-        // Wait for all puzzles to be set up before continuing
-        await Promise.all(setupPromises);
-      }
-    }
-
+    // 先锁住表单，避免等待图片时又改了选项
+    setRoundFormEnabled(false);
     startBtn.disabled = true;
-    stopBtn.disabled = false;
-    // Disable nickname input after start button is clicked
-    nicknameInput.disabled = true;
-    confirmBtn.disabled = true;
     restartBtn.disabled = true;
     restartBtnFloat.disabled = true;
     topBtn.disabled = true;
-    // Disable difficulty and source buttons when game starts
-    [difficulty1Btn, difficulty2Btn, difficulty3Btn, difficulty4Btn].forEach(
-      (btn) => {
-        btn.disabled = true;
-      },
-    );
-    [source1Btn, source2Btn].forEach((btn) => {
-      btn.disabled = true;
-    });
+
+    // For source2: if all current paintings are solved, select new unsolved ones
+    if (currentSource === 2 && imagePaths.every((img) => isPaintingSolved(img))) {
+      imagePaths = selectRandomPaintings(true);
+      setupAllPuzzles();
+    }
+
+    if (currentSource === 3) {
+      // 页面开着过了零点：换成新一天的图
+      dailyRoundDate = getTodayDate();
+      if (imagePaths[0] !== getDailyPainting()) {
+        imagePaths = Array(3).fill(getDailyPainting());
+        setupAllPuzzles();
+      }
+    }
+
+    // 图片全部就绪后才开局
+    try {
+      await Promise.all(puzzleSetupPromises);
+    } catch (e) {
+      setupAllPuzzles(); // 重新加载，供下次点击开始时使用
+      setRoundFormEnabled(true);
+      checkStartButtonEnabled();
+      updateOptionsButtonImage(false);
+      alert(currentLang === "zh" ? "图片加载失败，请再点一次开始" : "Images failed to load, please press start again");
+      return;
+    }
+
+    stopBtn.disabled = false;
     allSolved = [false, false, false];
     for (let i = 0; i < imagePaths.length; i++) {
       puzzles[i].started = true;
       puzzles[i].solved = false;
+      puzzles[i].lastFrameTime = gameNow();
       scatterPieces(i);
       animatePuzzle(i);
     }
     startTimer();
+    showLevelIntro(0);
     // 跳到第3页
     const page3 = document.getElementById("page3");
     if (page3) page3.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -3708,8 +3938,6 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Stop：停止计时与动画（重置为初始未开始状态）
   stopBtn.onclick = function () {
-    confirmBtn.disabled = true;
-    confirmBtn.classList.remove("active");
     stopBtn.disabled = true;
     restartBtn.disabled = false;
     restartBtnFloat.disabled = false;
@@ -3748,8 +3976,9 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // 重启（页面底部/浮动重启共用）
   function doRestart() {
-    nicknameInput.disabled = false;
-    confirmBtn.disabled = true;
+    lastRoundResult = null;
+    renderRoundResult();
+    renderDailyInfo();
     stopBtn.disabled = true;
     restartBtn.disabled = true;
     restartBtnFloat.disabled = true;
@@ -3761,22 +3990,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Clear combo when game restarts
     clearCombo();
-    // Enable difficulty buttons when game restarts
-    [difficulty1Btn, difficulty2Btn, difficulty3Btn].forEach((btn) => {
-      btn.disabled = false;
-    });
-    if (difficulty4Unlocked) {
-      difficulty4Btn.disabled = false;
-    } else {
-      difficulty4Btn.disabled = true;
-    }
-    // Enable source buttons when game restarts
-    source1Btn.disabled = false;
-    if (source2Unlocked) {
-      source2Btn.disabled = false;
-    } else {
-      source2Btn.disabled = true;
-    }
+    setRoundFormEnabled(true);
     // Set default difficulty
     stopTimer();
     stopPage5Timer();
@@ -3818,8 +4032,8 @@ document.addEventListener("DOMContentLoaded", function () {
   restartBtn.onclick = doRestart;
   restartBtnFloat.onclick = doRestart;
 
-  // Confirm：保存成绩并更新排行
-  confirmBtn.onclick = function () {
+  // 完成一局：自动保存成绩并更新排行
+  finishRound = function () {
     if (!achievementsUnlocked[3]) {
       window.unlockAchievement(4);
     }
@@ -3828,11 +4042,11 @@ document.addEventListener("DOMContentLoaded", function () {
     confirmAudio.currentTime = 0;
     playSFX("audio/confirm.mp3", 0.5);
 
-    // 标记confirmBtn首次点击
-    if (!confirmBtnClicked) {
-      confirmBtnClicked = true;
+    // 首次完成一局：解锁滚动和分页导航
+    if (!hasFinishedRound) {
+      hasFinishedRound = true;
       removeScrollBlock();
-      // Show sliding text after first confirmBtn click
+      // Show sliding text after the first finished round
       const slidingTextContainer = document.getElementById(
         "slidingTextContainer",
       );
@@ -3850,23 +4064,36 @@ document.addEventListener("DOMContentLoaded", function () {
       page6Btn.classList.add("has-been-active");
     }
 
+    updateOptionsButtonImage(false);
+
     // use timer (ms) convert to seconds
-    const timeSeconds = timer / 1000;
-    let records = JSON.parse(localStorage.getItem("jigsaw_records") || "{}");
-    if (!records[nickname]) records[nickname] = [];
-    records[nickname].push({
-      time: timeSeconds,
+    const record = {
+      time: timer / 1000,
       difficulty: currentDifficulty,
       combo: maxCombo,
       kidMode: usedKidMode,
-    });
-    records[nickname].sort((a, b) => a.time - b.time);
-    records[nickname] = records[nickname].slice(0, 5);
+    };
+    const records = JSON.parse(localStorage.getItem("jigsaw_records") || "{}");
+    const list = [...(records[nickname] || []), record]
+      .sort((a, b) => a.time - b.time)
+      .slice(0, 5);
+    records[nickname] = list;
     localStorage.setItem("jigsaw_records", JSON.stringify(records));
     updatePersonalList();
     updateGlobalList();
-    confirmBtn.disabled = true;
-    // Update combo display when confirmBtn is disabled
+    if (currentSource === 3) {
+      saveDailyResult(record);
+      renderDailyInfo();
+    }
+    lastRoundResult = {
+      status: list[0] === record ? "best" : list.includes(record) ? "saved" : "outside",
+      images: [...imagePaths],
+      record,
+      nickname,
+      daily: currentSource === 3,
+      date: currentSource === 3 ? dailyRoundDate : getTodayDate(),
+    };
+    renderRoundResult();
     clearCombo();
     stopBtn.disabled = true;
     restartBtn.disabled = false;
@@ -3874,26 +4101,11 @@ document.addEventListener("DOMContentLoaded", function () {
     restartBtn.classList.add("active");
     restartBtnFloat.classList.add("active");
     topBtn.disabled = false;
-    if (difficulty4Unlocked) {
-      difficulty4Btn.disabled = false;
-    } else {
-      difficulty4Btn.disabled = true;
-    }
-    // Enable source buttons
-    source1Btn.disabled = true;
-    source2Btn.disabled = true;
-
-    // Update page6 timer with final time
-    const page6Timer = document.getElementById("page6Timer");
-    if (page6Timer) {
-      page6Timer.textContent = formatTime(timer);
-    }
-
     // Replace congratulations text with particles.gif using absolute positioning
     const congratulationsText = document.getElementById("congratulationsText");
     if (congratulationsText) {
-      // Store original content
-      const originalContent = congratulationsText.innerHTML;
+      congratsAnimating = true;
+      completedDifficulty = currentDifficulty;
 
       // Add relative positioning to the container
       congratulationsText.style.position = "relative";
@@ -3921,6 +4133,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
       // After the gif plays once (assuming ~3 seconds), restore the text
       setTimeout(() => {
+        congratsAnimating = false;
         // Remove the gif
         if (gifElement.parentNode) {
           gifElement.parentNode.removeChild(gifElement);
@@ -3930,9 +4143,6 @@ document.addEventListener("DOMContentLoaded", function () {
         if (maxCombo > allTimeMaxCombo) {
           allTimeMaxCombo = maxCombo;
         }
-
-        // Record the completed difficulty for the combo text color
-        completedDifficulty = currentDifficulty;
 
         // Display "xx Combo!" with difficulty-based color
         const comboColorStyle = getComboColorStyle(completedDifficulty);
@@ -3946,7 +4156,7 @@ document.addEventListener("DOMContentLoaded", function () {
         if (h2) {
           h2.classList.remove("congrats-animate", "color-dancing");
         }
-      }, 1400); // Adjust timing based on actual gif duration
+      }, 2200); // gif 约 1.4 秒，加上滚动到结果页的时间
     }
   };
 
@@ -3977,25 +4187,13 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // 初始按钮状态
   checkStartButtonEnabled();
-  confirmBtn.disabled = true;
   stopBtn.disabled = true;
   restartBtn.disabled = true;
   restartBtnFloat.disabled = true;
-  // Enable difficulty buttons initially
-  [difficulty1Btn, difficulty2Btn, difficulty3Btn].forEach((btn) => {
-    btn.disabled = false;
-  });
+  setRoundFormEnabled(true);
   if (difficulty4Unlocked) {
-    difficulty4Btn.disabled = false;
-  } else {
-    difficulty4Btn.disabled = true;
-  }
-  // Enable source buttons initially (source1 only)
-  source1Btn.disabled = false;
-  if (source2Unlocked) {
-    source2Btn.disabled = false;
-  } else {
-    source2Btn.disabled = true;
+    difficulty4Btn.style.opacity = "1";
+    difficulty4Btn.style.cursor = "pointer";
   }
   // Set default difficulty and source
   setDifficulty(1);
@@ -5819,28 +6017,19 @@ function playSpraySound(sprayIntensity) {
   }
 }
 
-canvas1.addEventListener("mousedown", (event) => startDrag(event.x, event.y));
-canvas1.addEventListener("mouseup", (event) => endDrag());
-canvas1.addEventListener("mouseleave", (event) => { if (mouseDown) endDrag(); });
-canvas1.addEventListener("mousemove", (event) => {
-  if (!scene.forceMode && !mouseDown) {
-    canvas1.style.cursor = 'grab';
-  }
-  drag(event.x, event.y);
+// 鼠标和触屏共用指针事件；多指时只认第一根手指
+function onTankPointer(type, handler) {
+  canvas1.addEventListener(type, (event) => {
+    if (event.isPrimary) handler(event);
+  });
+}
+onTankPointer("pointerdown", (event) => startDrag(event.clientX, event.clientY));
+onTankPointer("pointermove", (event) => {
+  if (!scene.forceMode && !mouseDown) canvas1.style.cursor = "grab";
+  drag(event.clientX, event.clientY);
 });
-canvas1.addEventListener("touchstart", (event) =>
-  startDrag(event.touches[0].clientX, event.touches[0].clientY),
-);
-canvas1.addEventListener("touchend", (event) => endDrag());
-canvas1.addEventListener(
-  "touchmove",
-  (event) => {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    drag(event.touches[0].clientX, event.touches[0].clientY);
-  },
-  { passive: false },
-);
+onTankPointer("pointerup", endDrag);
+onTankPointer("pointerleave", () => { if (mouseDown) endDrag(); });
 
 function togglePause() {
   if (!achievementsUnlocked[5]) {
@@ -5932,7 +6121,45 @@ let globalBgmVolume = 0.5;
 let globalSfxVolume = 0.5;
 
 // Centralized function to play SFX with global volume
+// 触屏设备用 Web Audio 播放音效：iOS 不允许 <audio> 在非点击时发声，
+// 而碎片撞墙的琴声不是由点击触发的
+let sfxContext = null;
+const sfxBuffers = new Map();
+
+function playTouchSFX(src, volume) {
+  if (!sfxContext || sfxContext.state !== "running") return;
+  if (!sfxBuffers.has(src)) {
+    const buffer = fetch(src)
+      .then((res) => res.arrayBuffer())
+      .then((data) => sfxContext.decodeAudioData(data));
+    buffer.catch(() => sfxBuffers.delete(src)); // 下次再试
+    sfxBuffers.set(src, buffer);
+  }
+  sfxBuffers.get(src).then((buffer) => {
+    const source = sfxContext.createBufferSource();
+    const gain = sfxContext.createGain();
+    source.buffer = buffer;
+    gain.gain.value = volume;
+    source.connect(gain).connect(sfxContext.destination);
+    source.start();
+  }).catch((e) => console.log("SFX play failed:", e));
+}
+
+if (isTouchDevice) {
+  // 必须在点击时启用；切到后台再回来也要重新启用
+  const unlock = () => {
+    sfxContext ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (sfxContext.state !== "running") sfxContext.resume();
+  };
+  document.addEventListener("touchend", unlock, true);
+  document.addEventListener("click", unlock, true);
+}
+
 function playSFX(src, baseVolume = 1) {
+  if (isTouchDevice) {
+    playTouchSFX(src, baseVolume * globalSfxVolume);
+    return;
+  }
   const audio = new Audio(src);
   audio.currentTime = 0;
   audio.volume = baseVolume * globalSfxVolume;
@@ -6168,7 +6395,7 @@ document.addEventListener("DOMContentLoaded", function () {
       }
     });
 
-    musicBtn.addEventListener("mouseleave", function () {
+    function hidePreview() {
       if (previewOverlay) {
         previewOverlay.classList.remove("visible");
         // Clear canvas
@@ -6178,7 +6405,12 @@ document.addEventListener("DOMContentLoaded", function () {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
         }
       }
-    });
+    }
+    musicBtn.addEventListener("mouseleave", hidePreview);
+    // 触屏没有“移开鼠标”，点其他任意位置就关闭
+    document.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "touch" && !musicBtn.contains(e.target)) hidePreview();
+    }, true);
 
   }
   // Add click event listeners to all other buttons (except page buttons)
@@ -6247,9 +6479,6 @@ document.addEventListener("DOMContentLoaded", function () {
     showOptionsHint();
   }
 
-  // Was timer running before options window opened
-  let wasTimerRunning = false;
-
   // Update volume display
   function updateVolumeDisplay(slider, valueElement) {
     const volume = parseFloat(slider.value);
@@ -6261,11 +6490,7 @@ document.addEventListener("DOMContentLoaded", function () {
     optionsWindow.style.display = "block";
     optionsOverlay.style.display = "block";
 
-    // Pause timer only if it's running (timerInterval is not null)
-    wasTimerRunning = timerInterval !== null;
-    if (wasTimerRunning) {
-      pauseTimer();
-    }
+    pauseGame("options");
 
     // Disable mouse interactions outside the window
     document.body.style.pointerEvents = "none";
@@ -6279,14 +6504,7 @@ document.addEventListener("DOMContentLoaded", function () {
     optionsWindow.style.display = "none";
     optionsOverlay.style.display = "none";
 
-    // Resume timer only if:
-    // 1. It was running before opening the window
-    // 2. Not all puzzles are solved
-    // 3. Timer is not 0
-    // 4. Stop button has not been clicked (still enabled)
-    if (wasTimerRunning && !allSolved.every(Boolean) && timer !== 0 && !stopBtn.disabled) {
-      resumeTimer();
-    }
+    resumeGame("options");
 
     // Restore mouse interactions
     document.body.style.pointerEvents = "auto";
@@ -6306,12 +6524,6 @@ document.addEventListener("DOMContentLoaded", function () {
   startBtn?.addEventListener("click", function () {
     updateOptionsButtonImage(true);
   });
-
-  // Listen for confirm button click to change back to option icon
-  const confirmBtn = document.getElementById("confirmBtn");
-  confirmBtn?.addEventListener("click", function () {
-    updateOptionsButtonImage(false);
-  })
 
   // BGM volume change handler
   bgmVolumeSlider?.addEventListener("input", function () {
@@ -6645,6 +6857,7 @@ document.addEventListener("DOMContentLoaded", function () {
     renderAchievements();
     achieveWindow.style.display = "block";
     achieveOverlay.style.display = "block";
+    pauseGame("achievements");
     document.body.style.pointerEvents = "none";
     achieveWindow.style.pointerEvents = "auto";
     achieveOverlay.style.pointerEvents = "auto";
@@ -6655,6 +6868,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function closeAchieveWindow() {
     achieveWindow.style.display = "none";
     achieveOverlay.style.display = "none";
+    resumeGame("achievements");
     document.body.style.pointerEvents = "auto";
     achieveBtn.style.pointerEvents = "auto";
   }
@@ -6667,6 +6881,41 @@ document.addEventListener("DOMContentLoaded", function () {
     window.open("shop.html", "_blank");
   });
 
+  // 解锁弹窗：最多同时显示 3 条，其余排队
+  const toastBox = document.createElement("div");
+  toastBox.className = "achieve-toasts";
+  toastBox.setAttribute("role", "status");
+  document.body.appendChild(toastBox);
+  const toastQueue = [];
+
+  function showNextToast() {
+    if (toastQueue.length === 0 || toastBox.children.length >= 3) return;
+    const item = achievements[toastQueue.shift() - 1];
+    const isEn = currentLang === "en";
+    const toast = document.createElement("div");
+    toast.className = "achieve-toast";
+    const icon = document.createElement("img");
+    icon.src = "images/achieve.png";
+    icon.alt = "";
+    const text = document.createElement("div");
+    text.append(
+      createTextElement("small", isEn ? "Achievement unlocked" : "解锁成就"),
+      createTextElement("strong", isEn ? item.titleEn : item.title),
+      createTextElement("span", isEn ? item.descEn : item.desc),
+    );
+    toast.append(icon, text);
+    toastBox.appendChild(toast);
+    setTimeout(() => {
+      toast.remove();
+      showNextToast();
+    }, 4000);
+  }
+
+  function queueToast(achievementId) {
+    toastQueue.push(achievementId);
+    showNextToast();
+  }
+
   // Function to unlock an achievement
   window.unlockAchievement = function (achievementId) {
     if (!unlockedAchievements.includes(achievementId)) {
@@ -6676,6 +6925,7 @@ document.addEventListener("DOMContentLoaded", function () {
         achievementsUnlocked[achievementId - 1] = true;
       }
       saveUnlockedAchievements(unlockedAchievements);
+      queueToast(achievementId);
       // Check if all other achievements are now unlocked -> unlock #40 "我，拼图侠" (i=39)
       if (achievementId !== 40 && !achievementsUnlocked[39]) {
         // Check if achievements 1-39 are all unlocked
@@ -6690,6 +6940,7 @@ document.addEventListener("DOMContentLoaded", function () {
           unlockedAchievements.push(40);
           achievementsUnlocked[39] = true;
           saveUnlockedAchievements(unlockedAchievements);
+          queueToast(40);
         }
       }
       // Refresh the display if window is open
@@ -6734,8 +6985,8 @@ document.addEventListener("DOMContentLoaded", function () {
     // Page 1 - Home
     {
       selector: "#startText",
-      zh: "按任意键开始",
-      en: "press any key to start",
+      zh: "按任意键或点击屏幕开始",
+      en: "press any key or tap to start",
     },
     {
       selector: "#loadingBar div:first-child",
@@ -6771,9 +7022,12 @@ document.addEventListener("DOMContentLoaded", function () {
     { selector: "#difficulty3", zh: "困难", en: "hard" },
     { selector: "#difficulty4", zh: "炼狱", en: "HELL" },
     { selector: "#startBtn", zh: "点我开始！", en: "start!" },
+    { selector: "#rotateHint", zh: "手机横过来，画面更大", en: "turn your phone sideways for a bigger board" },
+    { selector: "#minigameHint", zh: "旦妹的浴池和台球，请把手机横过来玩", en: "turn your phone sideways to play the pool and billiards" },
     { selector: "#source1", zh: "经典三连", en: "classic triple" },
     { selector: "#source2", zh: "世界名画", en: "masterpieces" },
-    { selector: "#source3", zh: "敬请期待", en: "coming soon" },
+    { selector: "#source3", zh: "每日一图", en: "daily picture" },
+    { selector: "#shareBtn", zh: "分享成绩图", en: "share result" },
 
     // Page 3 - Puzzle 1
     {
@@ -6802,15 +7056,14 @@ document.addEventListener("DOMContentLoaded", function () {
       zh: "结果与排名",
       en: "Results & Ranking",
     },
-    { selector: "#confirmBtn", zh: "确认", en: "confirm" },
-    { selector: "#restartBtn", zh: "重新开始", en: "restart" },
+    { selector: "#restartBtn", zh: "再来一局", en: "play again" },
     { selector: "#topBtn", zh: "回到首页", en: "back to home" },
     {
       selector: ".personal-ranking h3",
       zh: "个人历史成绩",
       en: "personal history",
     },
-    { selector: ".global-ranking h3", zh: "全服最佳", en: "global best" },
+    { selector: ".global-ranking h3", zh: "作者挑战线", en: "author's time to beat" },
     {
       selector: "#congratulationsText h2",
       zh: "往下有惊喜",
@@ -6897,6 +7150,7 @@ document.addEventListener("DOMContentLoaded", function () {
   const dynamicTexts = {
     // Page 5 hint
     "鼠标挪出来，啥都能看见~！": "Move mouse out to see everything!",
+    "松开手指，啥都能看见~！": "Lift your finger to see everything!",
 
     // Time unit
     秒: "sec",
@@ -6912,7 +7166,6 @@ document.addEventListener("DOMContentLoaded", function () {
     炼狱: "HELL",
 
     // Dynamic start text
-    按任意键开始: "press any key to start",
     本页有惊喜: "this page has surprises",
 
     // Tank scene
@@ -6977,6 +7230,9 @@ document.addEventListener("DOMContentLoaded", function () {
           ? "小孩内桌"
           : "Kid Mode";
     }
+
+    renderRoundResult();
+    renderDailyInfo();
 
     // Re-render records with new language
     if (typeof updatePersonalList === "function") {
@@ -7514,10 +7770,10 @@ function updateTank() {
 
 
 // Add mouse event listeners for force mode
-canvas1.addEventListener("mousedown", handleTankMouseDown);
-canvas1.addEventListener("mousemove", handleTankMouseMove);
-canvas1.addEventListener("mouseup", handleTankMouseUp);
-canvas1.addEventListener("mouseleave", function (e) {
+onTankPointer("pointerdown", handleTankMouseDown);
+onTankPointer("pointermove", handleTankMouseMove);
+onTankPointer("pointerup", handleTankMouseUp);
+onTankPointer("pointerleave", function (e) {
   if (!scene.forceMode) return;
   scene.mouseDown = false;
   forceMouseActive = false;
